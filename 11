@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>秃鹰3X30IR计算器</title>
+<style>
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;padding:16px;background:#f4f6f8;font-family:system-ui}
+.container{max-width:420px;margin:0 auto;background:#fff;padding:20px;border-radius:14px;box-shadow:0 2px 10px rgba(0,0,0,0.1)}
+h2{text-align:center;margin:0 0 16px;font-size:20px}
+.label{font-size:14px;color:#333;margin-bottom:6px}
+input{width:100%;padding:12px;border:1px solid #ddd;border-radius:8px;margin-bottom:12px;font-size:16px}
+button{width:100%;padding:14px;border:none;border-radius:8px;font-size:16px;margin-top:6px}
+.btn-save{background:#10b981;color:#fff}
+.btn-calc{background:#2563eb;color:#fff}
+.res{margin-top:20px;padding:14px;background:#eff6ff;border-radius:8px;display:none}
+.line{margin:8px 0;font-size:15px}
+.val{font-weight:bold;color:#1e40af}
+</style>
+</head>
+<body>
+<div class="container">
+<h2>秃鹰3X30IR专用计算器</h2>
+
+<div class="label">目标距离（米）</div>
+<input id="dist" type="number" value="20">
+
+<div style="border-top:1px solid #eee;padding-top:14px;margin-top:10px">
+<div class="label">弹丸初速度 m/s（50~180）</div>
+<input id="v0" type="number" placeholder="例如：75">
+
+<div class="label">归零距离（米）</div>
+<input id="zeroDist" type="number" placeholder="10~15m">
+
+<div class="label">钢珠直径（mm）</div>
+<input id="diam" type="number" value="8">
+
+<div class="label">瞄准基线高度（cm）</div>
+<input id="sightHeight" type="number" value="3">
+
+<button class="btn-save" onclick="saveConfig()">💾 保存固定参数</button>
+</div>
+
+<button class="btn-calc" onclick="calc()">🧮 计算瞄准格子</button>
+
+<div class="res" id="res">
+<div class="line">飞行时间：<span class="val" id="t"></span> s</div>
+<div class="line">弹道高度偏差：<span class="val" id="y"></span> cm</div>
+<div class="line">瞄准修正：<span class="val" id="fixText"></span></div>
+</div>
+</div>
+
+<script>
+const g = 9.81;
+const rho = 1.225;
+const Cd = 0.47;
+const GRID_CM_PER_100M = 2.5;
+
+window.onload = function() {
+  if(localStorage.v0) document.getElementById('v0').value = localStorage.v0;
+  if(localStorage.zeroDist) document.getElementById('zeroDist').value = localStorage.zeroDist;
+  if(localStorage.diam) document.getElementById('diam').value = localStorage.diam;
+  if(localStorage.sightHeight) document.getElementById('sightHeight').value = localStorage.sightHeight;
+};
+
+function saveConfig() {
+  let v0 = parseFloat(document.getElementById('v0').value);
+  let zeroDist = parseFloat(document.getElementById('zeroDist').value);
+  let diam = parseFloat(document.getElementById('diam').value);
+  let sightHeight = parseFloat(document.getElementById('sightHeight').value);
+
+  if(!v0 || !zeroDist || !diam || !sightHeight) {
+    alert('请填完所有固定参数');
+    return;
+  }
+  if(v0 < 50 || v0 > 180) {
+    alert('初速必须在 50~180 m/s');
+    return;
+  }
+
+  localStorage.v0 = v0;
+  localStorage.zeroDist = zeroDist;
+  localStorage.diam = diam;
+  localStorage.sightHeight = sightHeight;
+  alert('✅ 参数已保存');
+}
+
+function calc() {
+  const D = parseFloat(document.getElementById('dist').value);
+  const v0 = parseFloat(localStorage.v0);
+  const zeroDist = parseFloat(localStorage.zeroDist);
+  const diam = parseFloat(localStorage.diam)/1000;
+  const sightHeight = parseFloat(localStorage.sightHeight)/100;
+
+  if(!D || D<=0){
+    alert('请输入有效目标距离');
+    return;
+  }
+  if(!v0 || !zeroDist) {
+    alert('请先保存参数');
+    return;
+  }
+
+  const r = diam/2;
+  const m = 7850 * (4/3)*Math.PI*r**3;
+  const A = Math.PI*r**2;
+
+  function simulate(angle, xTarget) {
+    let dt = 0.0002;
+    let x=0, y=-sightHeight;
+    let vx=v0*Math.cos(angle), vy=v0*Math.sin(angle);
+    let t=0;
+    for(let i=0;i<200000;i++){
+      let v = Math.hypot(vx,vy);
+      let drag = 0.5*rho*v*v*Cd*A;
+      let ax = -drag*vx/v/m;
+      let ay = -g - drag*vy/v/m;
+      vx += ax*dt;
+      vy += ay*dt;
+      x += vx*dt;
+      y += vy*dt;
+      t += dt;
+      if(x>=xTarget) break;
+    }
+    return {y, t};
+  }
+
+  function findZeroAngle() {
+    let min=-0.15, max=0.4;
+    for(let i=0;i<50;i++){
+      let mid=(min+max)/2;
+      let y=simulate(mid, zeroDist).y;
+      y>0 ? max=mid : min=mid;
+    }
+    return (min+max)/2;
+  }
+
+  const angle0 = findZeroAngle();
+  const res = simulate(angle0, D);
+  const deltaCm = res.y * 100;
+  const flightTime = res.t;
+
+  const grids = -deltaCm * 10 / D / GRID_CM_PER_100M;
+
+  document.getElementById('t').textContent = flightTime.toFixed(3);
+  document.getElementById('y').textContent = deltaCm.toFixed(2);
+
+  let txt;
+  if (grids >= 0.1) {
+    txt = '抬高 ' + grids.toFixed(1) + ' 格';
+  } else if (grids <= -0.1) {
+    txt = '压低 ' + Math.abs(grids).toFixed(1) + ' 格';
+  } else {
+    txt = '直接瞄准，无需修正';
+  }
+  document.getElementById('fixText').textContent = txt;
+  document.getElementById('res').style.display = 'block';
+}
+</script>
+</body>
+</html>
